@@ -1620,6 +1620,12 @@ async Task ValidateDotNetTestPlatformInvocationContractAsync()
     }
 
     var workflowLines = File.ReadAllLines(workflowPath);
+    if (!workflowLines.Contains("          VSTEST_ARTIFACTS_BASE_DIRECTORY: ${{ runner.temp }}", StringComparer.Ordinal)
+        || workflowLines.Any(line => line.Contains("VSTEST_ARTIFACTS_DIRECTORY:", StringComparison.Ordinal)))
+    {
+        AddFailure($"{workflowPath}: the SDK must receive runner.temp as its artifacts base and own the private session-directory variable.");
+    }
+
     var testStepStart = Array.FindIndex(workflowLines, line => line.StartsWith("      - name: Test ", StringComparison.Ordinal));
     var testStepEnd = testStepStart >= 0
         ? Array.FindIndex(workflowLines, testStepStart + 1, line => line.StartsWith("      - name: ", StringComparison.Ordinal))
@@ -1658,6 +1664,8 @@ async Task ValidateDotNetTestPlatformInvocationContractAsync()
     var commandScript = Path.Combine(tempRoot, "test-step.sh");
     var commandArgumentsPath = Path.Combine(tempRoot, "dotnet-arguments.txt");
     var githubOutputPath = Path.Combine(tempRoot, "github-output.txt");
+    var diagnosticsDirectory = Path.Combine(tempRoot, "artifacts", "test-diagnostics");
+    var diagnosticsEnvironmentPath = Path.Combine(tempRoot, "diagnostics-directory.txt");
 
     try
     {
@@ -1667,27 +1675,49 @@ async Task ValidateDotNetTestPlatformInvocationContractAsync()
             """
             #!/usr/bin/env bash
             printf '%s\n' "$@" > dotnet-arguments.txt
+            printf '%s' "${TEST_DIAGNOSTICS_DIRECTORY:-}" > diagnostics-directory.txt
 
             if [[ "${TEST_PLATFORM}" == "mtp" && "${COVERAGE}" == "true" ]]; then
               mkdir -p artifacts/test-results/first artifacts/test-results/second
               touch artifacts/test-results/first/first.cobertura.xml artifacts/test-results/second/second.cobertura.xml
             fi
-            """);
+
+            if [[ "${TEST_DIAGNOSTICS}" == "true" ]]; then
+              sleep "${FAKE_DOTNET_DELAY:-1}" &
+              printf '%s' "$!" > controlled-child-pid.txt
+              wait "$!"
+            fi
+            exit "${FAKE_DOTNET_EXIT_CODE}"
+            """.ReplaceLineEndings("\n"));
         File.SetUnixFileMode(
             fakeDotnet,
             UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
             UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
             UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
         File.WriteAllText(commandScript, testStepScript);
+        var samplerPath = Path.Combine(tempRoot, ".ci", "arkanis-ci", "scripts", "run-dotnet-test-diagnostics.sh");
+        Directory.CreateDirectory(Path.GetDirectoryName(samplerPath)!);
+        File.Copy(Path.Combine(repoRoot, "scripts", "run-dotnet-test-diagnostics.sh"), samplerPath);
 
         async Task<(int ExitCode, string Output, string[] Arguments, string GitHubOutput, string[] CoverageFiles)> ExecuteTestStepAsync(
             string platform,
             string filter,
-            bool coverage)
+            bool coverage,
+            string settings = "",
+            bool diagnostics = false,
+            int commandExitCode = 0)
         {
             if (File.Exists(commandArgumentsPath))
             {
                 File.Delete(commandArgumentsPath);
+            }
+            if (File.Exists(diagnosticsEnvironmentPath))
+            {
+                File.Delete(diagnosticsEnvironmentPath);
+            }
+            if (Directory.Exists(diagnosticsDirectory))
+            {
+                Directory.Delete(diagnosticsDirectory, recursive: true);
             }
 
             File.WriteAllText(githubOutputPath, string.Empty);
@@ -1701,6 +1731,9 @@ async Task ValidateDotNetTestPlatformInvocationContractAsync()
                     ["CONFIGURATION"] = "Release",
                     ["TEST_PLATFORM"] = platform,
                     ["TEST_FILTER"] = filter,
+                    ["TEST_SETTINGS"] = settings,
+                    ["TEST_DIAGNOSTICS"] = diagnostics ? "true" : "false",
+                    ["FAKE_DOTNET_EXIT_CODE"] = commandExitCode.ToString(CultureInfo.InvariantCulture),
                     ["COVERAGE"] = coverage ? "true" : "false",
                     ["GITHUB_OUTPUT"] = githubOutputPath
                 })
@@ -1769,6 +1802,147 @@ async Task ValidateDotNetTestPlatformInvocationContractAsync()
             || !vstest.GitHubOutput.Contains("coverage-reports=artifacts/test-results/**/coverage.cobertura.xml", StringComparison.Ordinal))
         {
             AddFailure($"{workflowPath}: VSTest must preserve its logger, filter, collector, and coverage-report contract. Arguments: {string.Join(" ", vstest.Arguments)}. {vstest.Output}");
+        }
+
+        if (Directory.Exists(diagnosticsDirectory) || !File.Exists(diagnosticsEnvironmentPath)
+            || File.ReadAllText(diagnosticsEnvironmentPath).Length != 0)
+        {
+            AddFailure($"{workflowPath}: diagnostics must create no directory or consumer environment when disabled.");
+        }
+
+        var settingsPath = Path.Combine(tempRoot, "settings with spaces", "coverage.runsettings");
+        Directory.CreateDirectory(Path.GetDirectoryName(settingsPath)!);
+        File.WriteAllText(settingsPath, "<RunSettings/>");
+        var relativeSettings = Path.GetRelativePath(tempRoot, settingsPath);
+        var withSettings = await ExecuteTestStepAsync("vstest", "Category=Fast", coverage: true, settings: relativeSettings);
+        string[] expectedSettingsArguments = [.. expectedVstestArguments[..^1], "--settings", settingsPath, expectedVstestArguments[^1]];
+        if (withSettings.ExitCode != 0 || !withSettings.Arguments.SequenceEqual(expectedSettingsArguments, StringComparer.Ordinal))
+        {
+            AddFailure($"{workflowPath}: VSTest settings paths must be absolute, quoted as one argument, and preserve the existing invocation. {withSettings.Output}");
+        }
+
+        var missingSettings = await ExecuteTestStepAsync("vstest", string.Empty, coverage: true, settings: "missing.runsettings");
+        if (missingSettings.ExitCode == 0 || missingSettings.Arguments.Length != 0)
+        {
+            AddFailure($"{workflowPath}: missing VSTest settings must fail before tests execute.");
+        }
+        var mtpSettings = await ExecuteTestStepAsync("mtp", string.Empty, coverage: true, settings: settingsPath);
+        if (mtpSettings.ExitCode == 0 || mtpSettings.Arguments.Length != 0)
+        {
+            AddFailure($"{workflowPath}: MTP must reject VSTest settings before tests execute.");
+        }
+
+        var diagnosticRun = await ExecuteTestStepAsync("vstest", "Category=Fast", coverage: true, diagnostics: true, commandExitCode: 37);
+        var statusPath = Path.Combine(diagnosticsDirectory, "process-status.log");
+        var processPath = Path.Combine(diagnosticsDirectory, "process-memory.tsv");
+        var cgroupPath = Path.Combine(diagnosticsDirectory, "cgroup-memory.log");
+        if (diagnosticRun.ExitCode != 37 || !diagnosticRun.Arguments.SequenceEqual(expectedVstestArguments, StringComparer.Ordinal)
+            || !File.Exists(diagnosticsEnvironmentPath)
+            || !string.Equals(File.ReadAllText(diagnosticsEnvironmentPath), diagnosticsDirectory, StringComparison.Ordinal)
+            || !File.Exists(statusPath) || !File.Exists(processPath) || !File.Exists(cgroupPath))
+        {
+            AddFailure($"{workflowPath}: opted-in diagnostics must expose one absolute directory, preserve test arguments, write observations, and preserve the failing command status. {diagnosticRun.Output}");
+        }
+        else
+        {
+            var status = File.ReadAllText(statusPath);
+            var processRows = File.ReadAllLines(processPath).Skip(1).Select(line => line.Split('\t')).ToArray();
+            if (!status.Contains("Test command exit status: 37", StringComparison.Ordinal)
+                || processRows.Length == 0
+                || processRows.Any(row => row.Length != 7 || row[2] == Environment.ProcessId.ToString(CultureInfo.InvariantCulture)))
+            {
+                AddFailure($"{workflowPath}: resource samples must observe the test subtree, exclude the validator ancestor, and retain the command result. {diagnosticRun.Output}");
+            }
+        }
+
+        var mtpDiagnostics = await ExecuteTestStepAsync("mtp", string.Empty, coverage: true, diagnostics: true);
+        if (mtpDiagnostics.ExitCode != 0 || !mtpDiagnostics.Arguments.SequenceEqual(expectedMtpArguments, StringComparer.Ordinal))
+        {
+            AddFailure($"{workflowPath}: MTP diagnostics must preserve MTP arguments and must not add VSTest trace options. {mtpDiagnostics.Output}");
+        }
+
+        foreach (var (signal, expectedStatus) in new[] { ("TERM", 143), ("INT", 130) })
+        {
+            var childPidPath = Path.Combine(tempRoot, "controlled-child-pid.txt");
+            File.Delete(childPidPath);
+            var cancellationDirectory = Path.Combine(tempRoot, "artifacts", "cancel-" + signal);
+            var startInfo = new System.Diagnostics.ProcessStartInfo(bash)
+            {
+                WorkingDirectory = tempRoot,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            foreach (var argument in new[] { samplerPath, fakeDotnet, "test", "Example.slnx" })
+            {
+                startInfo.ArgumentList.Add(argument);
+            }
+            startInfo.Environment["TEST_DIAGNOSTICS_DIRECTORY"] = cancellationDirectory;
+            startInfo.Environment["TEST_DIAGNOSTICS"] = "true";
+            startInfo.Environment["TEST_PLATFORM"] = "vstest";
+            startInfo.Environment["COVERAGE"] = "false";
+            startInfo.Environment["FAKE_DOTNET_EXIT_CODE"] = "0";
+            startInfo.Environment["FAKE_DOTNET_DELAY"] = "60";
+            using var process = System.Diagnostics.Process.Start(startInfo)!;
+            var output = process.StandardOutput.ReadToEndAsync();
+            var error = process.StandardError.ReadToEndAsync();
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            try
+            {
+                while (!File.Exists(childPidPath) || new FileInfo(childPidPath).Length == 0)
+                {
+                    await Task.Delay(50, deadline.Token);
+                }
+                var childPid = File.ReadAllText(childPidPath);
+                var signalResult = await Cli.Wrap(bash)
+                    .WithArguments(["-c", "kill -\"$1\" \"$2\"", "signal-owned-wrapper", signal, process.Id.ToString(CultureInfo.InvariantCulture)])
+                    .WithValidation(CommandResultValidation.None)
+                    .ExecuteBufferedAsync(deadline.Token);
+                await process.WaitForExitAsync(deadline.Token);
+                var samplerLine = File.ReadAllLines(Path.Combine(cancellationDirectory, "process-status.log"))
+                    .FirstOrDefault(line => line.StartsWith("Sampler PID: ", StringComparison.Ordinal));
+                IEnumerable<string> descendants = File.Exists(Path.Combine(cancellationDirectory, "process-memory.tsv"))
+                    ? File.ReadAllLines(Path.Combine(cancellationDirectory, "process-memory.tsv")).Skip(1)
+                        .Select(line => line.Split('\t')[2]).Append(childPid).Distinct(StringComparer.Ordinal)
+                    : [childPid];
+                var liveDescendants = descendants.Append(samplerLine?["Sampler PID: ".Length..] ?? string.Empty)
+                    .Where(pid => pid.Length > 0 && IsLiveLinuxProcess(pid)).ToArray();
+                if (signalResult.ExitCode != 0 || process.ExitCode != expectedStatus || liveDescendants.Length != 0)
+                {
+                    AddFailure($"{workflowPath}: {signal} cancellation must return {expectedStatus} and leave no live owned test descendants or sampler. Live PIDs: {string.Join(", ", liveDescendants)}. {(output.IsCompleted ? await output : "Output still open.")} {(error.IsCompleted ? await error : "Error output still open.")}");
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                AddFailure($"{workflowPath}: {signal} cancellation did not finish within the bounded cleanup deadline.");
+            }
+            finally
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                    await process.WaitForExitAsync();
+                }
+            }
+        }
+
+        static bool IsLiveLinuxProcess(string pid)
+        {
+            var statPath = Path.Combine("/proc", pid, "stat");
+            if (!File.Exists(statPath))
+            {
+                return false;
+            }
+            try
+            {
+                var stat = File.ReadAllText(statPath);
+                var stateStart = stat.LastIndexOf(')') + 2;
+                return stateStart < stat.Length && stat[stateStart] is not ('Z' or 'X');
+            }
+            catch (IOException)
+            {
+                return false;
+            }
         }
     }
     finally

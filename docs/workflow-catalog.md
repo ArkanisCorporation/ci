@@ -185,6 +185,8 @@ Schema: `schemas/workflow-inputs/wf-dotnet-test.schema.json`.
 | `enable-cache` | boolean | no | `true` | n/a |
 | `test-platform` | string | no | `"vstest"` | Test platform. MTP callers must configure Microsoft.Testing.Platform in global.json.<br>Allowed: "vstest", "mtp" |
 | `test-filter` | string | no | `""` | VSTest-only dotnet test filter expression. MTP rejects this input because test-framework filter syntax is not portable. |
+| `test-settings` | string | no | `""` | Optional VSTest runsettings file path, relative to the caller workspace or absolute. MTP rejects this input. |
+| `test-diagnostics` | boolean | no | `false` | Collect available Linux process/cgroup memory samples and expose TEST_DIAGNOSTICS_DIRECTORY for consumer observations. Detailed native traces are not collected. |
 | `coverage` | boolean | no | `true` | Collect Cobertura coverage. MTP callers must reference Microsoft.Testing.Extensions.CodeCoverage. |
 | `coverage-report` | boolean | no | `true` | n/a |
 | `coverage-pr-comment` | boolean | no | `true` | n/a |
@@ -940,7 +942,29 @@ When `coverage-pr-comment` is true on pull requests, it updates one coverage com
 Callers can opt into `mtp` when their `global.json` selects `Microsoft.Testing.Platform` and their test projects reference `Microsoft.Testing.Extensions.CodeCoverage` when coverage is enabled.
 The workflow uses MTP-native coverage options and discovers `*.cobertura.xml` files under the test result directory.
 `test-filter` is intentionally rejected for MTP because its syntax depends on the selected test framework.
+`test-settings` is an optional VSTest runsettings path, resolved relative to the caller workspace unless absolute, checked for existence, and passed as one absolute quoted argument.
+MTP rejects this VSTest-specific input before executing tests.
+For configuration-only runsettings, set the coverage `DataCollector` to `enabled="false"` so the workflow's explicit `--collect` enables it only when `coverage` is true.
+An enabled collector in runsettings activates from `--settings` alone; `coverage: false` omits the CLI collection option and does not override caller-authored settings.
+The test step always sets `VSTEST_ARTIFACTS_BASE_DIRECTORY` to `runner.temp` so the SDK can create its private per-run session directory in containers without `/run/user/<uid>`.
+The SDK owns `VSTEST_ARTIFACTS_DIRECTORY`; callers do not set it.
 It does not run formatting, publish, or deploy.
+
+`test-diagnostics` defaults to false and leaves the test invocation unchanged when disabled.
+When enabled, the platform wraps the existing command to sample its process subtree and available Linux cgroup v2 memory usage, peak, limit, and events every five seconds through test and collector completion.
+It records visible cgroup ancestors because a parent limit can constrain a runner; unavailable interfaces are explicit gaps and do not fail tests.
+On runners without Linux `/proc` or Bash 4, it records the limitation and executes the command directly; consumer-managed observations can still use the diagnostic directory.
+The wrapper preserves the command's exit status, does not change concurrency, and records no process arguments or environment dumps.
+Initial and final event counters distinguish pre-existing observations; cgroup peaks can predate the command, and exit 137 alone does not establish an out-of-memory kill.
+
+Diagnostic files live under `artifacts/test-diagnostics`: `process-memory.tsv` records UTC time, phase, PID, parent PID, RSS, high-water RSS in KiB, and process name; `cgroup-memory.log` records timestamped visible scope/counter values; `process-status.log` records availability and command status.
+Both VSTest and MTP receive resource sampling without native trace arguments.
+The workflow exports the directory's absolute path as `TEST_DIAGNOSTICS_DIRECTORY` so consumer tests can add observations with unique filenames.
+Sampling is incremental; termination of the whole runner can prevent the final snapshot.
+
+The diagnostics switch does not collect detailed native VSTest traces.
+Native traces serialize arguments and runsettings and can contain sensitive configuration; collect them only through a separate manual diagnostic command and review the contents before attaching them to a shared artifact.
+The controlled mock fixture exercises aggregate diagnostics and runsettings without real credentials.
 
 Flow:
 
@@ -961,6 +985,8 @@ flowchart TD
   sh --> restore
   restore --> build[[Build with binlog]]
   build --> test[[Test and collect coverage]]
+  test -. optional diagnostics .-> observations[/Aggregate resource samples/]
+  observations --> diagnostics
   test --> coverage{coverage report?}
   coverage -->|yes| report[[dotnet-coverage-report action]]
   coverage -->|no| metadata[/run-metadata.json/]
@@ -978,7 +1004,7 @@ flowchart TD
   class caller,platform repo
   class checkoutInput,checkout,tooling,setup,validate,sh,restore,build,test,report action
   class fork,preflight,coverage decision
-  class checkoutFailure,metadata,manifest,summary,diagnostics artifact
+  class checkoutFailure,metadata,manifest,summary,diagnostics,observations artifact
   class outputs output
   class cache external
 ```
@@ -1003,6 +1029,7 @@ Side effects:
 - Writes under `artifacts/`.
 - Excludes `artifacts/**/bin/**` and `artifacts/**/obj/**` from diagnostics uploads unless `runner.debug` is enabled.
 - Excludes `artifacts/test-results/**` and `artifacts/coverage/**` unless `runner.debug` is enabled or the matching `upload-test-results` / `upload-coverage` input is true.
+- Includes opted-in `artifacts/test-diagnostics/**` under the existing best-effort `upload-diagnostics` policy; `upload-test-results` continues to control TRX and raw Cobertura retention.
 - Reads and writes NuGet dependency cache when `enable-cache` is true, unless the runner advertises a persistent NuGet folder (`ARKANIS_PERSISTENT_NUGET_PACKAGES=true`).
 - Optionally configures private NuGet restore credentials from `NUGET_AUTH_JSON`.
 - Uploads diagnostics with `if: always()`.

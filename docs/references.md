@@ -36,6 +36,9 @@ Last verified: 2026-10-31.
 - NuGet config reference: https://learn.microsoft.com/en-us/nuget/reference/nuget-config-file
 - dotnet tool install: https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-tool-install
 - dotnet tool restore: https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-tool-restore
+- VSTest private artifacts base in containers (verified 2026-11-28): https://learn.microsoft.com/en-us/dotnet/core/compatibility/containers/11/vstest-artifacts-base-directory
+- dotnet test runsettings and diagnostic traces (verified 2026-11-28): https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-test-vstest
+- Linux cgroup v2 memory interfaces (verified 2026-11-28): https://docs.kernel.org/admin-guide/cgroup-v2.html
 - dotnet-setversion NuGet package: https://www.nuget.org/packages/dotnet-setversion
 - JetBrains ReSharper command line tools: https://www.jetbrains.com/help/resharper/ReSharper_Command_Line_Tools.html
 - JetBrains CleanupCode: https://www.jetbrains.com/help/resharper/CleanupCode.html

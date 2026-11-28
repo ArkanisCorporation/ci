@@ -94,6 +94,8 @@ Recommended order:
 - Every workflow writes `artifact-manifest.json` when it produces artifacts.
 - Upload diagnostic artifacts even on failure.
 - Summaries include runner kind and requested runner labels.
+- Diagnostic wrappers preserve command arguments, exit status, and owned-process cancellation while recording aggregate observations.
+  Detailed native traces require separate manual collection and content review because they can serialize arguments and configuration.
 
 ## Review Questions
 

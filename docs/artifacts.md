@@ -66,6 +66,10 @@ The step summary, `run-metadata.json`, and `artifact-manifest.json` are written 
 
 Whole-tree diagnostic uploads exclude `artifacts/**/bin/**` and `artifacts/**/obj/**` unless GitHub Actions debug logging sets `runner.debug` to `1`.
 The .NET test workflow also excludes `artifacts/test-results/**` and `artifacts/coverage/**` from normal diagnostics uploads because coverage reports and TRX attachments can dominate Actions artifact storage.
+Enable `upload-test-results` to retain TRX and raw Cobertura files, and `upload-coverage` for the rendered ReportGenerator output.
+Optional `test-diagnostics` writes resource samples under `artifacts/test-diagnostics`, which is included when `upload-diagnostics` is enabled.
+It does not collect native VSTest traces: these serialize arguments and runsettings, need a separate manual diagnostic command, and must be reviewed before inclusion in shared artifacts.
+Resource samples contain process identifiers, names and memory counters without command-line arguments or environment dumps.
 Callers can set `upload-test-results` or `upload-coverage` to `true` when those directories are needed without enabling all debug output.
 Enable GitHub Actions debug logging when those bulky test or coverage files are needed for a one-off investigation.
 Generated-code diagnostics also ignore `bin/` and `obj/` Git pathspecs unless `runner.debug` is enabled.

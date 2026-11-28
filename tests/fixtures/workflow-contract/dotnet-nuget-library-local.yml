@@ -48,7 +48,9 @@ jobs:
       coverage: true
       coverage-report: true
       coverage-pr-comment: false
-      upload-test-results: false
+      test-settings: tests/fixtures/mock-projects/dotnet-nuget-library/coverage.runsettings
+      test-diagnostics: true
+      upload-test-results: true
       upload-coverage: false
     secrets:
       NUGET_AUTH_JSON: >-

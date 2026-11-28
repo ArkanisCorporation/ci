@@ -76,6 +76,16 @@
       "default": "",
       "description": "VSTest-only dotnet test filter expression. MTP rejects this input because test-framework filter syntax is not portable."
     },
+    "test-settings": {
+      "type": "string",
+      "default": "",
+      "description": "Optional VSTest runsettings file path, relative to the caller workspace or absolute. MTP rejects this input."
+    },
+    "test-diagnostics": {
+      "type": "boolean",
+      "default": false,
+      "description": "Collect available Linux process/cgroup memory samples and expose TEST_DIAGNOSTICS_DIRECTORY for consumer observations. Detailed native traces are not collected."
+    },
     "coverage": {
       "type": "boolean",
       "default": true,
