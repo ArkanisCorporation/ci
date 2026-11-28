@@ -100,10 +100,20 @@ jobs:
       # "vstest" is the default.
       # Use "mtp" only when global.json selects Microsoft.Testing.Platform and test projects reference its coverage extension.
       test-platform: vstest
+      # Optional VSTest runsettings path; empty by default.
+      test-settings: ""
+      # Optional aggregate process/cgroup observations; no native trace or environment dump.
+      test-diagnostics: false
       coverage-pr-comment: true
       upload-test-results: false
       upload-coverage: false
 ```
+
+The test step supplies the SDK's private VSTest artifacts base through `runner.temp`, including in Linux containers without `/run/user/<uid>`.
+Optional `test-diagnostics` collects available Linux process/cgroup memory observations under `artifacts/test-diagnostics`; test processes receive that absolute path in `TEST_DIAGNOSTICS_DIRECTORY` for their own observations.
+Detailed native VSTest traces require a separate manual diagnostic command and content review because they can serialize arguments and runsettings.
+Configuration-only runsettings should disable the collector with `enabled="false"`; the workflow's coverage option then enables it explicitly, while `--settings` alone does not start collection.
+Use the existing `upload-test-results: true` input to retain TRX and raw coverage alongside diagnostics; see the [.NET test workflow contract](docs/workflow-catalog.md#net-test-workflow) and [artifact controls](docs/artifacts.md).
 
 ## Private NuGet Restore
 

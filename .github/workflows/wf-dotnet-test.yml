@@ -79,6 +79,16 @@ on:
         type: string
         required: false
         default: ""
+      test-settings:
+        description: Optional VSTest runsettings file path, relative to the caller workspace or absolute. MTP rejects this input.
+        type: string
+        required: false
+        default: ""
+      test-diagnostics:
+        description: Collects available Linux process/cgroup memory samples and exposes TEST_DIAGNOSTICS_DIRECTORY for consumer observations. Detailed native traces are not collected.
+        type: boolean
+        required: false
+        default: false
       coverage:
         description: Collects Cobertura coverage during tests. MTP callers must reference Microsoft.Testing.Extensions.CodeCoverage.
         type: boolean
@@ -228,6 +238,7 @@ jobs:
             .github/actions/setup-dotnet
             .github/actions/setup-nuget-auth
             .github/actions/dotnet-coverage-report
+            scripts/run-dotnet-test-diagnostics.sh
           sparse-checkout-cone-mode: false
 
       - name: Setup .NET @ ${{ inputs.global-json-file || inputs.dotnet-version }}
@@ -269,7 +280,10 @@ jobs:
           CONFIGURATION: ${{ inputs.configuration }}
           TEST_PLATFORM: ${{ inputs.test-platform }}
           TEST_FILTER: ${{ inputs.test-filter }}
+          TEST_SETTINGS: ${{ inputs.test-settings }}
+          TEST_DIAGNOSTICS: ${{ inputs.test-diagnostics }}
           COVERAGE: ${{ inputs.coverage }}
+          VSTEST_ARTIFACTS_BASE_DIRECTORY: ${{ runner.temp }}
         run: |
           mkdir -p artifacts/test-results
           case "$TEST_PLATFORM" in
@@ -288,11 +302,27 @@ jobs:
                 test_args+=(--filter "$TEST_FILTER")
               fi
 
+              if [[ -n "$TEST_SETTINGS" ]]; then
+                if [[ ! -f "$TEST_SETTINGS" ]]; then
+                  echo "::error title=Missing VSTest settings::test-settings must identify an existing runsettings file."
+                  exit 1
+                fi
+                settings_path="$TEST_SETTINGS"
+                if [[ "$settings_path" != /* && "$settings_path" != [A-Za-z]:* ]]; then
+                  settings_path="$PWD/$settings_path"
+                fi
+                test_args+=(--settings "$settings_path")
+              fi
+
               if [[ "$COVERAGE" == "true" ]]; then
                 test_args+=('--collect:XPlat Code Coverage')
               fi
               ;;
             mtp)
+              if [[ -n "$TEST_SETTINGS" ]]; then
+                echo "::error title=Unsupported MTP test settings::test-settings is a VSTest runsettings file. Configure MTP through the caller project."
+                exit 1
+              fi
               if [[ -n "$TEST_FILTER" ]]; then
                 echo "::error title=Unsupported MTP test filter::test-filter is a VSTest expression. Use the test framework's MTP-native filtering option through the caller configuration."
                 exit 1
@@ -319,7 +349,14 @@ jobs:
           esac
 
           echo "coverage-reports=$coverage_reports" >> "$GITHUB_OUTPUT"
-          "${test_args[@]}"
+          if [[ "$TEST_DIAGNOSTICS" == "true" ]]; then
+            export TEST_DIAGNOSTICS_DIRECTORY="$PWD/artifacts/test-diagnostics"
+            mkdir -p "$TEST_DIAGNOSTICS_DIRECTORY"
+            bash .ci/arkanis-ci/scripts/run-dotnet-test-diagnostics.sh "${test_args[@]}"
+          else
+            unset TEST_DIAGNOSTICS_DIRECTORY
+            "${test_args[@]}"
+          fi
 
       - name: Generate coverage report @ ${{ inputs.coverage-reporttypes }}
         if: inputs.coverage && inputs.coverage-report
@@ -401,6 +438,7 @@ jobs:
           SOLUTION: ${{ inputs.solution }}
           CONFIGURATION: ${{ inputs.configuration }}
           TEST_PLATFORM: ${{ inputs.test-platform }}
+          TEST_DIAGNOSTICS: ${{ inputs.test-diagnostics }}
           COVERAGE: ${{ inputs.coverage }}
           COVERAGE_REPORT: ${{ inputs.coverage-report }}
           COVERAGE_PR_COMMENT: ${{ inputs.coverage-pr-comment }}
@@ -417,6 +455,7 @@ jobs:
             echo "| Solution | \`${SOLUTION}\` |"
             echo "| Configuration | \`${CONFIGURATION}\` |"
             echo "| Test platform | \`${TEST_PLATFORM}\` |"
+            echo "| Test diagnostics | \`${TEST_DIAGNOSTICS}\` |"
             echo "| Coverage | \`${COVERAGE}\` |"
             echo "| Coverage report | \`${COVERAGE_REPORT}\` |"
             echo "| Coverage PR comment | \`${COVERAGE_PR_COMMENT}\` |"
