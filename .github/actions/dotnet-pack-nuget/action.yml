@@ -194,7 +194,7 @@ runs:
     # when that version is already installed. Bump the major only together with the tool's newest
     # build target.
     - name: Setup .NET
-      uses: actions/setup-dotnet@v6
+      uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
       with:
         dotnet-version: |
           ${{ inputs.dotnet-setversion == 'true' && '10.0.x' || '' }}
@@ -225,7 +225,7 @@ runs:
 
     - name: Load private NuGet auth values from 1Password
       if: steps.nuget-auth-prepare.outputs.op-required == 'true'
-      uses: 1password/load-secrets-action@v5
+      uses: 1password/load-secrets-action@55bb48c218ea7595f76ba4566718d9d09d9ab9c8 # v5.0.2
       with:
         export-env: true
       env:
@@ -270,7 +270,7 @@ runs:
     # (ARK-502). The tilde is expanded later, at save and restore time.
     - name: Cache NuGet packages
       if: inputs.enable-cache == 'true' && steps.nuget-folder.outputs.persistent != 'true'
-      uses: runs-on/cache@v5.0.7
+      uses: runs-on/cache@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
       with:
         path: ~/.nuget/packages
         key: ${{ runner.os }}-nuget-${{ hashFiles('**/packages.lock.json', '.config/dotnet-tools.json') }}
