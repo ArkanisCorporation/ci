@@ -269,6 +269,8 @@ steps:
 
 Use `release-backpropagation` from trusted release jobs that need to merge a release branch back into the default branch.
 The action creates a pull request or reuses an existing one from the release branch.
+When the release branch has no commits the default branch lacks, it creates nothing, skips approval and auto-merge, leaves `pr-url` and `pr-number` empty, and succeeds.
+It needs `GITHUB_REPOSITORY`, which GitHub Actions sets, to ask the compare API.
 It can approve the PR with `PR_AUTOMATION_PAT` and enable auto-merge with `GH_TOKEN`.
 
 Preconditions:

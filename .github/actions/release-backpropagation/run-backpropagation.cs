@@ -18,6 +18,9 @@ using CliWrap.Buffered;
  *   The script is intended to run from the release-backpropagation composite action.
  *   It uses CliWrap for GitHub CLI command execution.
  *   It uses PR_AUTOMATION_PAT only for review approval.
+ *   It is a no-op when the release branch has no commits the default branch lacks: a release promoted by
+ *   fast-forwarding the release branch, where semantic-release commits nothing, leaves both branches on one commit,
+ *   and GitHub refuses a pull request without commits. The step then succeeds with empty outputs.
  */
 
 return await RunAsync();
@@ -25,6 +28,7 @@ return await RunAsync();
 static async Task<int> RunAsync()
 {
     var workspace = RequiredEnvironment("GITHUB_WORKSPACE");
+    var repository = RequiredEnvironment("GITHUB_REPOSITORY");
     var newVersion = RequiredEnvironment("ACTION_INPUT_NEW_VERSION");
     var releaseRefName = RequiredEnvironment("ACTION_INPUT_RELEASE_REF_NAME");
     var defaultBranch = RequiredEnvironment("ACTION_INPUT_DEFAULT_BRANCH");
@@ -37,6 +41,28 @@ static async Task<int> RunAsync()
     {
         Console.Error.WriteLine("merge-method must be merge, squash, or rebase.");
         return 2;
+    }
+
+    var aheadBy = await CountCommitsAheadAsync(workspace, repository, defaultBranch, releaseRefName);
+    if (aheadBy is null)
+    {
+        return 1;
+    }
+
+    if (aheadBy == 0)
+    {
+        Console.WriteLine($"{releaseRefName} has no commits that {defaultBranch} lacks; nothing to backpropagate, no pull request created.");
+        await AppendStepSummaryAsync($"""
+            ## Release backpropagation
+
+            - Version: {newVersion}
+            - Source branch: {releaseRefName}
+            - Target branch: {defaultBranch}
+            - Pull request: none, {releaseRefName} has no commits that {defaultBranch} lacks
+
+            """);
+
+        return 0;
     }
 
     var pr = await CreateOrFindPullRequestAsync(workspace, newVersion, releaseRefName, defaultBranch, labels);
@@ -95,6 +121,38 @@ static async Task<int> RunAsync()
         """);
 
     return 0;
+}
+
+/*
+ * Counts the commits on the release branch that the default branch does not contain.
+ * Uses the compare API instead of git: the caller checkout is shallow and has no credentials persisted.
+ * Returns null when the comparison fails, for example because a branch does not exist.
+ */
+static async Task<int?> CountCommitsAheadAsync(
+    string workspace,
+    string repository,
+    string defaultBranch,
+    string releaseRefName)
+{
+    var result = await RunGhAsync(
+        ["api", $"repos/{repository}/compare/{defaultBranch}...{releaseRefName}", "--jq", ".ahead_by"],
+        workspace,
+        tokenOverride: null,
+        allowFailure: true);
+
+    if (result.ExitCode != 0)
+    {
+        Console.Error.WriteLine($"Comparing {defaultBranch} with {releaseRefName} failed.");
+        return null;
+    }
+
+    if (!int.TryParse(result.StandardOutput.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var aheadBy))
+    {
+        Console.Error.WriteLine($"The compare API returned no commit count for {defaultBranch}...{releaseRefName}.");
+        return null;
+    }
+
+    return aheadBy;
 }
 
 static async Task<PullRequest?> CreateOrFindPullRequestAsync(

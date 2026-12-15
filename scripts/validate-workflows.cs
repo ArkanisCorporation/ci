@@ -2205,7 +2205,7 @@ void ValidatePlatformSelftestContract()
     // checks below (setupPythonIndex / setupNodeIndex must be >= 0), so their `uses:` refs
     // are intentionally absent from this literal token list. Python/Node versions are checked
     // by ValidateLintToolchainVersionContract.
-    foreach (var requiredToken in new[] { "pyflakes==3.4.0", "package-manager-cache: false", "dotnet run --file tests/nuget-auth-source-names.cs --no-launch-profile", "dotnet run --file tests/helm-release-guard.cs --no-launch-profile", "python --version", "pyflakes --version", "node --version", "npm --version", "- Python: \\`", "- pyflakes: \\`", "- Node: \\`", "- npm: \\`" })
+    foreach (var requiredToken in new[] { "pyflakes==3.4.0", "package-manager-cache: false", "dotnet run --file tests/nuget-auth-source-names.cs --no-launch-profile", "dotnet run --file tests/helm-release-guard.cs --no-launch-profile", "dotnet run --file tests/release-backpropagation.cs --no-launch-profile", "python --version", "pyflakes --version", "node --version", "npm --version", "- Python: \\`", "- pyflakes: \\`", "- Node: \\`", "- npm: \\`" })
     {
         if (!workflowText.Contains(requiredToken, StringComparison.Ordinal))
         {
@@ -2565,7 +2565,8 @@ void ValidateReleaseBackpropagationContract()
     else
     {
         var scriptText = File.ReadAllText(scriptPath);
-        foreach (var requiredToken in new[] { "#:package CliWrap@", "\"pr\"", "\"new\"", "\"merge\"", "PR_AUTOMATION_PAT" })
+        // The compare tokens keep the no-op guard: a fast-forwarded release has nothing to merge back and must stay green.
+        foreach (var requiredToken in new[] { "#:package CliWrap@", "\"pr\"", "\"new\"", "\"merge\"", "PR_AUTOMATION_PAT", "/compare/", ".ahead_by" })
         {
             if (!scriptText.Contains(requiredToken, StringComparison.Ordinal))
             {

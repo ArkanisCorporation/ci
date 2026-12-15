@@ -2,6 +2,7 @@
 #   Reusable release branch backpropagation workflow.
 # Remarks:
 #   This workflow creates a pull request from a release branch back to the default branch.
+#   It is a successful no-op with empty outputs when the release branch has no commits the default branch lacks.
 #   It can approve the PR with PR_AUTOMATION_PAT and enable auto-merge with GitHub CLI.
 #   It runs only in trusted release contexts because it can write repository contents and pull requests.
 #   It delegates GitHub CLI operations to a .NET file script with CliWrap.
@@ -76,10 +77,10 @@ on:
         required: false
     outputs:
       pr-url:
-        description: Backpropagation pull request URL.
+        description: Backpropagation pull request URL. Empty when the release branch had nothing to merge back.
         value: ${{ jobs.backpropagate.outputs.pr-url }}
       pr-number:
-        description: Backpropagation pull request number.
+        description: Backpropagation pull request number. Empty when the release branch had nothing to merge back.
         value: ${{ jobs.backpropagate.outputs.pr-number }}
 
 permissions: {}

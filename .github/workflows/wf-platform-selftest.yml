@@ -86,6 +86,10 @@ jobs:
       - name: Verify Helm release guard @ tests/helm-release-guard.cs
         run: dotnet run --file tests/helm-release-guard.cs --no-launch-profile
 
+      # No GitHub: a fake gh on PATH answers the compare API and PR commands and records every call.
+      - name: Verify release backpropagation @ tests/release-backpropagation.cs
+        run: dotnet run --file tests/release-backpropagation.cs --no-launch-profile
+
       # No cluster either: a fake kubectl on PATH records the calls.
       - name: Verify runner pod protection @ tests/protect-runner-pod.sh
         run: bash tests/protect-runner-pod.sh

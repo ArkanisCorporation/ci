@@ -5,6 +5,7 @@
 #   It uses GH_TOKEN for PR creation and auto-merge.
 #   It uses PR_AUTOMATION_PAT only for optional approval.
 #   It can create a new PR or reuse an existing PR from the release branch.
+#   It succeeds without a PR, with empty outputs, when the release branch has no commits the default branch lacks.
 
 name: Release Backpropagation
 description: Creates and optionally approves and auto-merges a release backpropagation pull request.
@@ -40,10 +41,10 @@ inputs:
 
 outputs:
   pr-url:
-    description: Backpropagation pull request URL.
+    description: Backpropagation pull request URL. Empty when the release branch had nothing to merge back.
     value: ${{ steps.backpropagation.outputs.pr-url }}
   pr-number:
-    description: Backpropagation pull request number.
+    description: Backpropagation pull request number. Empty when the release branch had nothing to merge back.
     value: ${{ steps.backpropagation.outputs.pr-number }}
 
 runs:

@@ -1421,6 +1421,11 @@ It binds the backpropagation job to `environment-name` so the environment can pr
 It serializes backpropagation per `default-branch` and `release-ref-name` with `cancel-in-progress: false`.
 Use it only from trusted release workflows after semantic-release publishes a version.
 
+It first asks the GitHub compare API whether `release-ref-name` has commits that `default-branch` lacks.
+When it has none, the job succeeds as a no-op: it creates no pull request, skips approval and auto-merge, and leaves `pr-url` and `pr-number` empty.
+That is the normal outcome when a release is promoted by fast-forwarding the release branch and semantic-release commits nothing back, such as a configuration with only the commit-analyzer, release-notes-generator, and github plugins.
+Callers that read `pr-url` must treat an empty value as nothing to merge.
+
 Flow:
 
 ```mermaid
@@ -1434,7 +1439,9 @@ flowchart TD
   sh --> env
   env --> platform[("CI platform checkout")]
   platform --> backprop[[release-backpropagation action]]
-  backprop --> approve{approve?}
+  backprop --> ahead{release branch ahead of default branch?}
+  ahead -->|no| noop>No-op step summary, empty outputs]
+  ahead -->|yes| approve{approve?}
   approve -->|yes| pat[("PR_AUTOMATION_PAT")]
   approve -->|no| pr[[Create or update PR]]
   pat --> pr
@@ -1451,8 +1458,8 @@ flowchart TD
   classDef external fill:#f8fafc,stroke:#475569,stroke-dasharray: 4 3,color:#0f172a
   class caller,platform repo
   class checkout,tooling,validate,sh,env,resolve,backprop,pr,merge action
-  class preflight,approve,automerge decision
-  class summary artifact
+  class preflight,ahead,approve,automerge decision
+  class summary,noop artifact
   class outputs output
   class pat external
 ```
@@ -1462,14 +1469,16 @@ Preconditions:
 - `new-version` is the semantic version that was published.
 - `release-ref-name` is the release branch to merge back.
 - `default-branch` is the target branch.
-- `approve` requires `PR_AUTOMATION_PAT` from `environment-name` or the caller secret mapping.
+- `approve` requires `PR_AUTOMATION_PAT` from `environment-name` or the caller secret mapping, unless the run is a no-op.
 - The selected runner has GitHub CLI and .NET 10 SDK.
 
 Side effects:
 
+- Reads the compare API for `default-branch...release-ref-name`.
 - May create a pull request.
 - May approve the pull request with the automation token.
 - May enable auto-merge.
+- Does none of the three when the release branch has nothing to merge back.
 
 Example:
 
