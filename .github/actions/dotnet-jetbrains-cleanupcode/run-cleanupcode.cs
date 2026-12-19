@@ -450,7 +450,7 @@ static async Task AppendStepSummaryAsync(string markdown)
 static class ToolDefaults
 {
     // renovate: datasource=nuget depName=JetBrains.ReSharper.GlobalTools
-    public const string ReSharperGlobalTools = "2026.3.0.1";
+    public const string ReSharperGlobalTools = "2026.3.1";
 }
 
 sealed record CommandRunResult(int ExitCode, string StandardOutput, string StandardError);
